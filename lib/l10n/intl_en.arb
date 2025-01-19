@@ -1,0 +1,11 @@
+{
+  "@@locale": "en",
+  "loginTitle": "Login Page",
+  "loginDescription": "Explore the next level of efficiency with CliP!",
+  "loginSubtitle": "Access CliP for an immersive experience of planning and tracking treatments for your patients",
+  "emailLabel": "Email",
+  "passwordLabel": "Password",
+  "loginButton": "Login",
+  "errorDialogTitle": "Error",
+  "errorDialogMessage": "Login failed. Please check your credentials."
+}

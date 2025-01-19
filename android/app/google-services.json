@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "381060633989",
+    "project_id": "diamond-project-cf37b",
+    "storage_bucket": "diamond-project-cf37b.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:381060633989:android:0cd55730d1b2263fc8a0ec",
+        "android_client_info": {
+          "package_name": "com.diamond.upload.photos.diamond_photos_submitter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBHWip3rnrxmhx_0Yuxq81aM9Ed2Q5ZS7k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

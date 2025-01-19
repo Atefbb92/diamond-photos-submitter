@@ -1,0 +1,11 @@
+{
+  "@@locale": "fr",
+  "loginTitle": "Page de connexion",
+  "loginDescription": "Découvrez le niveau supérieur d'efficacité avec CliP !",
+  "loginSubtitle": "Accédez à CliP pour une expérience immersive de planification et de suivi des traitements pour vos patients",
+  "emailLabel": "E-mail",
+  "passwordLabel": "Mot de passe",
+  "loginButton": "Se connecter",
+  "errorDialogTitle": "Erreur",
+  "errorDialogMessage": "Échec de la connexion. Veuillez vérifier vos identifiants."
+}

@@ -1,0 +1,19 @@
+{
+  "patients": [
+    {
+      "userId": "user1",
+      "name": "John Doe",
+      "details": "Patient details for John Doe."
+    },
+    {
+      "userId": "user1",
+      "name": "Jane Smith",
+      "details": "Patient details for Jane Smith."
+    },
+    {
+      "userId": "user2",
+      "name": "Emily Johnson",
+      "details": "Patient details for Emily Johnson."
+    }
+  ]
+}
