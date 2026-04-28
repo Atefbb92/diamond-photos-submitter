@@ -1,37 +1,45 @@
+import 'package:provider/provider.dart';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'providers/patient_provider.dart';
+import 'models/patient.dart';
 import 'patient_details.dart';
+import 'widgets/patient_card.dart';
+import 'l10n/localization.dart';
 
 class UserDataPage extends StatefulWidget {
-  final String userId;
-
-  const UserDataPage({Key? key, required this.userId}) : super(key: key);
+  const UserDataPage({Key? key}) : super(key: key);
 
   @override
-  _UserDataPageState createState() => _UserDataPageState();
+  UserDataPageState createState() => UserDataPageState();
 }
 
-class _UserDataPageState extends State<UserDataPage> {
-  String searchQuery = '';
-  List<QueryDocumentSnapshot> patients = [];
-
+class UserDataPageState extends State<UserDataPage> {
   @override
   void initState() {
     super.initState();
-    _fetchPatients();
   }
 
-  Future<void> _fetchPatients() async {
+  Future<void> loadAndNavigateToPatientDetails(String patientId) async {
     try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('patients')
-          .where('userId', isEqualTo: widget.userId)
-          .get();
-      setState(() {
-        patients = snapshot.docs;
-      });
+      final patientProvider = Provider.of<PatientProvider>(context, listen: false);
+      final p = patientProvider.getPatientById(patientId);
+
+      if (p != null) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PatientDetailsPage(patientId: patientId),
+          ),
+        );
+        // Refresh handled by provider if needed, but not strictly necessary here 
+        // as the PatientDetailsPage could mutate and refresh.
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Le patient n'existe pas.")),
+        );
+      }
     } catch (e) {
-      print('Erreur lors de la récupération des patients: $e');
+      print("Erreur lors de la navigation automatique: $e");
     }
   }
 
@@ -55,9 +63,9 @@ class _UserDataPageState extends State<UserDataPage> {
     return Padding(
       padding: const EdgeInsets.all(16.0),
       child: TextField(
-        onChanged: (value) => setState(() => searchQuery = value),
+        onChanged: (value) => Provider.of<PatientProvider>(context, listen: false).setSearchQuery(value),
         decoration: InputDecoration(
-          labelText: 'Chercher un patient',
+          labelText: AppLocalizations.of(context).translate('searchHint'),
           labelStyle: const TextStyle(
             color: Color(0xFF0070AE),
             fontFamily: 'Roboto',
@@ -94,133 +102,32 @@ class _UserDataPageState extends State<UserDataPage> {
   }
 
   Widget _buildPatientList() {
-    final filteredPatients = patients.where((doc) {
-      final data = doc.data() as Map<String, dynamic>;
-      final name = (data['name'] ?? '').toString().toLowerCase();
-      final surname = (data['surname'] ?? '').toString().toLowerCase();
-      return name.contains(searchQuery.toLowerCase()) ||
-          surname.contains(searchQuery.toLowerCase());
-    }).toList();
+    final patientProvider = Provider.of<PatientProvider>(context);
+    final filteredPatients = patientProvider.filteredPatients;
 
     if (filteredPatients.isEmpty) {
-      return const Center(child: Text('Aucun patient trouvé.'));
+      return Center(child: Text(AppLocalizations.of(context).translate('noPatientFound')));
     }
 
     return ListView.builder(
       itemCount: filteredPatients.length,
       itemBuilder: (context, index) {
-        final patientData = filteredPatients[index].data() as Map<String, dynamic>;
-        final patientId = filteredPatients[index].id;
-        return _buildPatientTile(patientData, patientId);
+        final patient = filteredPatients[index];
+        return PatientCard(
+          patient: patient,
+          onTap: () => navigateToPatientDetails(patient.id),
+        );
       },
     );
   }
 
-  Widget _buildPatientTile(Map<String, dynamic> patient, String patientId) {
-    final profileImageUrl = patient['image2'];
-    final name = capitalize(patient['name'] ?? '');
-    final surname = capitalize(patient['surname'] ?? '');
-    final gender = patient['gender'] ?? '';
-
-    var displayName = '';
-    if (name == 'Inconnu' && surname == 'Inconnu') {
-      displayName = 'Erreur : Le prénom et le nom sont tous deux manquants.';
-    } else if (name == 'Inconnu') {
-      displayName = surname;
-    } else if (surname == 'Inconnu') {
-      displayName = name;
-    } else {
-      displayName = '$name $surname';
-    }
-
-    return GestureDetector(
-      onTap: () => _navigateToPatientDetails(patientId),
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 1, horizontal: 0),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.grey.withOpacity(0.2),
-              spreadRadius: 1,
-              blurRadius: 5,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 40,
-              backgroundColor: Colors.grey[200],
-              child: ClipOval(
-                child: profileImageUrl == null || profileImageUrl.isEmpty
-                    ? Image.asset(
-                  gender == 'F'
-                      ? 'assets/images/placeholder2.png'
-                      :'assets/images/placeholder2_male.png',
-                  fit: BoxFit.cover,
-                  width: 80,
-                  height: 80,
-                )
-                    : Image.network(
-                  profileImageUrl,
-                  fit: BoxFit.cover,
-                  width: 80,
-                  height: 80,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Image.asset(
-                      'assets/images/placeholder2.png',
-                      fit: BoxFit.cover,
-                      width: 80,
-                      height: 80,
-                    );
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    displayName,
-                    style: const TextStyle(
-                      fontFamily: 'Roboto',
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                      color: Color(0xFF425567),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Image.asset(
-                    'assets/images/status1.png',
-                    height: 50,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String capitalize(String text) {
-    if (text.isEmpty) return 'Inconnu';
-    return text[0].toUpperCase() + text.substring(1).toLowerCase();
-  }
-
-  void _navigateToPatientDetails(String patientId) async {
+  void navigateToPatientDetails(String patientId) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => PatientDetailsPage(patientId: patientId),
       ),
     );
-    _fetchPatients(); // Rafraîchir après fermeture de la vue suivante
   }
+
 }

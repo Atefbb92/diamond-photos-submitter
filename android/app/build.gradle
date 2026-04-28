@@ -1,41 +1,57 @@
 plugins {
     id "com.android.application"
-    id "kotlin-android"
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id "org.jetbrains.kotlin.android" // ✅ Remplacé "kotlin-android" par plugin standard
     id "dev.flutter.flutter-gradle-plugin"
-    id 'com.google.gms.google-services' // Ce plugin doit être ajouté ici
+    id "com.google.gms.google-services"
 }
+import java.util.Properties
+
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(keystorePropertiesFile.newDataInputStream())
+}
+
 
 android {
     namespace = "com.diamond.upload.photos.diamond_photos_submitter"
-    compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    compileSdk = 35 // ✅ compileSdk explicitement mis à 35
+    ndkVersion = "25.2.9519653" // ou laisse-le dynamique si Flutter gère
+
+    defaultConfig {
+        applicationId = "com.diamond.upload.photos.diamond_photos_submitter"
+        minSdk = 25
+        targetSdk = 35
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+
+        multiDexEnabled true // ✅ Important si tu dépasses 64K méthodes
+    }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17 // ✅ Java 17 recommandé
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_1_8
+        jvmTarget = "17" // ✅ Kotlin 1.9 → JVM 17
     }
 
-    defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.diamond.upload.photos.diamond_photos_submitter"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 25
-        targetSdk = flutter.targetSdkVersion
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+    signingConfigs {
+        release {
+            keyAlias keystoreProperties['keyAlias']
+            keyPassword keystoreProperties['keyPassword']
+            storeFile file(keystoreProperties['storeFile'])
+            storePassword keystoreProperties['storePassword']
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.debug
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
@@ -44,5 +60,6 @@ flutter {
     source = "../.."
 }
 
-// Appliquez le plugin Google Services
-apply plugin: 'com.google.gms.google-services'
+dependencies {
+    implementation 'androidx.multidex:multidex:2.0.1' // ✅ Ajouté pour multiDex
+}

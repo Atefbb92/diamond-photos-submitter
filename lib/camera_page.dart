@@ -1,12 +1,15 @@
 import 'package:camera/camera.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:image/image.dart' as imgLib;
 import 'package:go_router/go_router.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:firebase_storage/firebase_storage.dart';
+import 'services/photo_service.dart';
+import 'l10n/localization.dart';
 
 final xFileProvider = StateProvider((ref) => XFile(''));
 
@@ -26,7 +29,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final xFileState = ref.watch(xFileProvider);
     return Scaffold(
       appBar: AppBar(title: Text('Profile')),
-      body: Center(child: Image.file(File(xFileState.path))),
+      body: Center(child: kIsWeb ? Image.network(xFileState.path) : Image.file(File(xFileState.path))),
     );
   }
 }
@@ -49,12 +52,13 @@ class _TakePhotoWithCameraState extends State<TakePhotoWithCamera> {
 
   Future<void> _initializeCamera() async {
     _cameras = await availableCameras();
-    _controller = CameraController(_cameras[0], ResolutionPreset.high);
+    _controller = CameraController(_cameras[0], ResolutionPreset.veryHigh, enableAudio: false);
     await _controller.initialize();
     setState(() {
       _isCameraInitialized = true;
     });
   }
+
 
   @override
   void dispose() {
@@ -98,13 +102,14 @@ class _TakePhotoWithCameraState extends State<TakePhotoWithCamera> {
 }
 class CameraPage extends StatefulWidget {
   final String? existingImageUrl;
-  final String? patientId;
+  final String? caseId;
+  final String? doctorId;
   final int? imageIndex;
 
-  const CameraPage({Key? key, this.existingImageUrl, this.patientId, this.imageIndex}) : super(key: key);
+  const CameraPage({Key? key, this.existingImageUrl, this.caseId, this.doctorId, this.imageIndex}) : super(key: key);
 
   @override
-  _CameraPageState createState() => _CameraPageState(patientId, imageIndex);
+  _CameraPageState createState() => _CameraPageState();
 }
 
 class _CameraPageState extends State<CameraPage> {
@@ -113,10 +118,7 @@ class _CameraPageState extends State<CameraPage> {
   bool isCameraInitialized = false;
   bool isImageCaptured = false;
   XFile? capturedImage;
-  final String? patientId;
-  final int? imageIndex;
-
-  _CameraPageState(this.patientId, this.imageIndex);
+  Uint8List? croppedBytes;
 
   @override
   void initState() {
@@ -143,27 +145,64 @@ class _CameraPageState extends State<CameraPage> {
     }
   }
 
+
   Future<void> _initializeCamera() async {
     if (isCameraInitialized) return;
     try {
       final cameras = await availableCameras();
-      if (cameras.isEmpty) throw Exception("No cameras found.");
+      if (cameras.isEmpty) throw Exception("Aucune caméra trouvée.");
 
-      controller = CameraController(cameras[0], ResolutionPreset.medium);
+      controller = CameraController(cameras[0], ResolutionPreset.veryHigh, enableAudio: false);
       await controller.initialize();
       setState(() {
         isCameraInitialized = true;
       });
     } catch (e) {
-      debugPrint("Camera initialization error: $e");
+      debugPrint("Erreur d'initialisation de la caméra : $e");
     }
   }
 
   Future<void> _captureImage() async {
     try {
       final XFile image = await controller.takePicture();
+      final bytes = await image.readAsBytes();
+      
+      // Crop process
+      Uint8List? finalBytes;
+      try {
+        imgLib.Image? decodedImage = imgLib.decodeImage(bytes);
+        if (decodedImage != null) {
+          double targetAspect = 3 / 4; 
+          
+          int cropHeight = decodedImage.height;
+          int cropWidth = (cropHeight * targetAspect).round();
+
+          if (cropWidth > decodedImage.width) {
+              cropWidth = decodedImage.width;
+              cropHeight = (cropWidth / targetAspect).round();
+          }
+          
+          int offsetX = ((decodedImage.width - cropWidth) / 2).round();
+          int offsetY = ((decodedImage.height - cropHeight) / 2).round();
+          
+          final imgLib.Image cropped = imgLib.copyCrop(
+            decodedImage, 
+            x: offsetX, 
+            y: offsetY, 
+            width: cropWidth, 
+            height: cropHeight
+          );
+          
+          finalBytes = Uint8List.fromList(imgLib.encodeJpg(cropped, quality: 90));
+          
+        }
+      } catch (e) {
+        debugPrint("Image crop error: $e");
+      }
+
       setState(() {
         capturedImage = image;
+        croppedBytes = finalBytes ?? bytes;
         isImageCaptured = true;
       });
       _showPreviewDialog();
@@ -174,38 +213,44 @@ class _CameraPageState extends State<CameraPage> {
 
   Future<void> _uploadImageToFirebase(BuildContext context) async {
     if (capturedImage == null) return;
+    if (widget.caseId == null || widget.doctorId == null) return;
 
     try {
-      // Chemin de stockage de l'image existante (si elle existe)
-      final existingImageUrl = widget.existingImageUrl; // Vous pouvez passer cette URL depuis la page précédente
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => const Center(child: CircularProgressIndicator()),
+      );
 
-      // Si une URL d'image existe, essayez de la supprimer
-      if (existingImageUrl != null && existingImageUrl.isNotEmpty) {
-        final storageRef = FirebaseStorage.instance.refFromURL(existingImageUrl);
-        await storageRef.delete(); // Supprimer l'image existante
-        debugPrint("Image supprimée de Firebase Storage");
+      final bytes = croppedBytes ?? await capturedImage!.readAsBytes();
+      String fileName = capturedImage!.name;
+      if (fileName.isEmpty || (!fileName.toLowerCase().endsWith('.png') && !fileName.toLowerCase().endsWith('.jpg') && !fileName.toLowerCase().endsWith('.jpeg'))) {
+        fileName = 'capture_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      }
+      
+      // Utilisation du PhotoService
+      final downloadUrl = await PhotoService().uploadPhoto(
+          bytes, 
+          fileName,
+          widget.doctorId!, 
+          widget.caseId!
+      );
+
+      Navigator.pop(context); // Fermer le loader
+      
+      if (downloadUrl != null) {
+         // close preview dialog
+         Navigator.pop(context); 
+         // return data to parent
+         Navigator.pop(context, downloadUrl);
+      } else {
+         ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context).translate('errorUploadImage')))
+         );
       }
 
-      // Télécharger la nouvelle image
-      final file = File(capturedImage!.path);
-      final storageRef = FirebaseStorage.instance.ref().child(
-          'images/${widget.patientId}/${DateTime.now().toIso8601String()}.jpg');
-      await storageRef.putFile(file);
-      final downloadUrl = await storageRef.getDownloadURL();
-
-      // Mettre à jour Firestore avec l'URL de la nouvelle image
-      await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .update({
-        'image${widget.imageIndex}': downloadUrl,
-      });
-
-      // Fermer les dialogues et revenir à la page précédente
-      Navigator.pop(context);
-      Navigator.pop(context, downloadUrl);
-
     } catch (e) {
+      Navigator.pop(context); // Fermer le loader si erreur
       debugPrint("Upload error: $e");
     }
   }
@@ -220,89 +265,167 @@ class _CameraPageState extends State<CameraPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
       appBar: AppBar(
-        title: const Text('Capture Image',
-          style: TextStyle(
-              color: Color(0xFF2969AC),
-              fontWeight: FontWeight.bold
+        title: Text(
+          AppLocalizations.of(context).translate('captureImageTitle'),
+          style: const TextStyle(
+            color: Color(0xFF2969AC),
+            fontWeight: FontWeight.bold,
           ),
         ),
-      backgroundColor: Colors.white,
+        backgroundColor: Colors.white,
         leading: IconButton(
           icon: const Icon(
-              Icons.arrow_back,
-              color: Color(0xFF2969AC)
+            Icons.arrow_back,
+            color: Color(0xFF2969AC),
           ),
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: isPermissionGranted
-          ? FutureBuilder<void>(
-        future: _initializeCamera(), // Utilisez le Future directement pour initialiser la caméra
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.done && isCameraInitialized) {
-            return Column(
-              children: [
-                // La vue de la caméra avec un espace pour la superposition
-                Stack(
+      body: Stack(
+        children: [
+          // Image de fond en plein écran
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: -280,
+            child: Transform.scale(
+              scale: 1.8,
+              alignment: Alignment.bottomCenter,
+              child: Opacity(
+                opacity: 0.4,
+                child: Image.asset(
+                  'assets/images/Shape.png',
+                  fit: BoxFit.fitWidth,
+                ),
+              ),
+            ),
+          ),
+
+          // Vérification des permissions et chargement de la caméra
+          isPermissionGranted
+              ? FutureBuilder<void>(
+            future: _initializeCamera(),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.done &&
+                  isCameraInitialized) {
+                return Column(
                   children: [
-                    CameraPreview(controller),  // La prévisualisation de la caméra en bas
-                    Positioned.fill(
-                      child: Align(
+                    // Zone de caméra (80% de l'écran)
+                    Expanded(
+                      flex: 8,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: FittedBox(
+                              fit: BoxFit.cover,
+                              child: SizedBox(
+                                width: controller.value.previewSize?.width ?? 640,
+                                height: controller.value.previewSize?.height ?? 480,
+                                child: CameraPreview(controller),
+                              ),
+                            ),
+                          ),
+                          // Superposition de l'image de calque (overlay)
+                          Positioned.fill(
+                            child: Align(
+                              alignment: Alignment.center,
+                              child: Opacity(
+                                opacity: 0.5,
+                                child: Image.asset(
+                                  (widget.imageIndex != null && widget.imageIndex! <= 4)
+                                      ? 'assets/images/layer${widget.imageIndex}.png'
+                                      : 'assets/images/layer${(widget.imageIndex ?? 0) + 1}.png',
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Espace pour le bouton (20% de l'écran)
+                    Expanded(
+                      flex: 2,
+                      child: Container(
                         alignment: Alignment.center,
-                        child: Opacity(
-                          opacity: 0.5,
-                          child: Image.asset('assets/images/layer${widget.imageIndex ?? 0 + 1}.png'),
+                        child: FloatingActionButton(
+                          backgroundColor: Colors.white,
+                          onPressed: _captureImage,
+                          child: const Icon(Icons.camera_alt, color: Colors.black),
                         ),
                       ),
                     ),
                   ],
-                ),
-
-                // Le bouton flottant placé en bas
-                Padding(
-                  padding: const EdgeInsets.all(50.0), // Marge autour du bouton
-                  child: FloatingActionButton(
-                    backgroundColor: Colors.white,
-                    onPressed: _captureImage,
-                    child: const Icon(Icons.camera_alt),
-                  ),
-                ),
-              ],
-            );
-          } else {
-            return const Center(child: CircularProgressIndicator());
-          }
-        },
-      )
-          : const Center(child: CircularProgressIndicator()),
+                );
+              } else {
+                return const Center(child: CircularProgressIndicator());
+              }
+            },
+          )
+              : const Center(child: CircularProgressIndicator()),
+        ],
+      ),
     );
   }
+
 
 
   Future<void> _showPreviewDialog() async {
     showDialog(
       context: context,
       builder: (BuildContext context) {
+        final localization = AppLocalizations.of(context);
         return AlertDialog(
-          title: const Text('Preview Image'),
-          content: capturedImage == null
-              ? const Text('No image captured.')
-              : Image.file(File(capturedImage!.path)),
+          title: Text(localization.translate('imagePreviewTitle'), textAlign: TextAlign.center),
+          contentPadding: const EdgeInsets.all(16),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+          content: croppedBytes == null
+              ? Text(localization.translate('imageNotCaptured'))
+              : ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.75,
+                    maxWidth: MediaQuery.of(context).size.width * 0.9,
+                  ),
+                  child: AspectRatio(
+                    aspectRatio: 3 / 4,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.memory(
+                        croppedBytes!,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const  Text(
-                'Retake',
-                style: TextStyle(color: Colors.black),  // Modifier la couleur du texte dans l'appbar
+              onPressed: () async {
+                Navigator.pop(context);
+                setState(() {
+                  isCameraInitialized = false;
+                  capturedImage = null;
+                  croppedBytes = null;
+                  isImageCaptured = false;
+                });
+                
+                try {
+                  await controller.dispose();
+                } catch(e) {}
+                
+                await _initializeCamera();
+              },
+              child: Text(
+                localization.translate('retakeButton'),
+                style: const TextStyle(color: Colors.black),
               ),
             ),
             TextButton(
               onPressed: () => _uploadImageToFirebase(context),
-              child: const  Text(
-                'Confirm',
-                style: TextStyle(color: Colors.black),  // Modifier la couleur du texte dans l'appbar
+              child: Text(
+                localization.translate('validateButton'),
+                style: const TextStyle(color: Colors.black),
               ),
             ),
           ],

@@ -9,7 +9,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.diamond.upload.photos.diamondPhotosSubmitter</string>
+	<string>com.diamond.clinic</string>
 	<key>PROJECT_ID</key>
 	<string>diamond-project-cf37b</string>
 	<key>STORAGE_BUCKET</key>
@@ -25,6 +25,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:381060633989:ios:f11391d24a3206abc8a0ec</string>
+	<string>1:381060633989:ios:0c830c408962e25ac8a0ec</string>
 </dict>
 </plist>

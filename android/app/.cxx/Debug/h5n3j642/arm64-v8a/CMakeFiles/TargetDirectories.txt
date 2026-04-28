@@ -1,0 +1,2 @@
+/Users/ghassenkhelif/Desktop/diamond_photos_submitter/android/app/.cxx/Debug/h5n3j642/arm64-v8a/CMakeFiles/edit_cache.dir
+/Users/ghassenkhelif/Desktop/diamond_photos_submitter/android/app/.cxx/Debug/h5n3j642/arm64-v8a/CMakeFiles/rebuild_cache.dir

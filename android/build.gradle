@@ -1,3 +1,18 @@
+buildscript {
+    ext.kotlin_version = '1.9.22' // ✅ Kotlin recommandé pour AGP 8.1+
+
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.1.1' // ✅ AGP 8.1+
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+        classpath 'com.google.gms:google-services:4.3.15' // Si tu utilises Firebase
+    }
+}
+
 allprojects {
     repositories {
         google()
@@ -15,16 +30,4 @@ subprojects {
 
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
-}
-
-buildscript {
-    repositories {
-        google() // Ce dépôt doit être présent ici
-        mavenCentral()
-    }
-    dependencies {
-        classpath 'com.android.tools.build:gradle:8.0.0' // Version du plugin Gradle
-        classpath 'com.google.gms:google-services:4.3.15' // Assurez-vous que cette dépendance est ajoutée
-        // Autres dépendances...
-    }
 }

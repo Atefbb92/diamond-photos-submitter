@@ -1,7 +1,14 @@
+import 'package:provider/provider.dart';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:diamond_photos_submitter/camera_page.dart';
+import 'providers/patient_provider.dart';
+import 'providers/auth_provider.dart';
+import 'models/patient.dart';
+import 'services/photo_service.dart';
+import 'services/api_client.dart';
 import 'package:intl/intl.dart';
+import 'l10n/localization.dart';
+import 'utils/AppColors.dart';
 
 class ImageButtonsPage extends StatefulWidget {
   final String patientId;
@@ -13,51 +20,12 @@ class ImageButtonsPage extends StatefulWidget {
 }
 
 class _ImageButtonsPageState extends State<ImageButtonsPage> {
-  late Future<DocumentSnapshot> _patientData;
-  String patientName = '';
-  String patientSurname = '';
-  String patientGender = '';
-
-
-  final Map<int, String> buttonTexts = {
-    0: 'Profile',
-    1: 'Frontale',
-    2: 'Smiling',
-    3: 'Upper Arch',
-    4: '',
-    5: 'Lower Arch',
-    6: 'Right view',
-    7: 'Anterior view',
-    8: 'Left view',
-  };
+  String activeCaseId = '';
+  String doctorId = '';
 
   @override
   void initState() {
     super.initState();
-    _patientData = _fetchPatientData();
-  }
-
-  Future<DocumentSnapshot> _fetchPatientData() async {
-    try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .get();
-
-      if (snapshot.exists) {
-        final data = snapshot.data() as Map<String, dynamic>;
-        setState(() {
-          patientName = capitalize(data['name'] ?? '');
-          patientSurname = capitalize(data['surname'] ?? '');
-          patientGender = data['gender'] ?? '';
-        });
-        return snapshot;
-      } else {
-        throw 'Patient non trouvé';
-      }
-    } catch (e) {
-      throw 'Erreur lors de la récupération des données : $e';
-    }
   }
 
   String capitalize(String text) {
@@ -67,13 +35,11 @@ class _ImageButtonsPageState extends State<ImageButtonsPage> {
 
   Future<void> _updateImage(int index, String imageUrl) async {
     try {
-      await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .update({'image${index + 1}': imageUrl});
-      setState(() {
-        _patientData = _fetchPatientData(); // Rafraîchir les données
-      });
+      if (activeCaseId.isNotEmpty) {
+         await PhotoService().registerPhotoInDb(activeCaseId, doctorId, index + 1, imageUrl);
+         final patientProvider = Provider.of<PatientProvider>(context, listen: false);
+         await patientProvider.fetchPatients(doctorId);
+      }
     } catch (e) {
       print('Erreur lors de la mise à jour de l\'image : $e');
     }
@@ -81,26 +47,55 @@ class _ImageButtonsPageState extends State<ImageButtonsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final localization = AppLocalizations.of(context);
+    final Map<int, String> buttonTexts = {
+      0: localization.translate('photoProfile'),
+      1: localization.translate('photoFaceRepos'),
+      2: localization.translate('photoFaceSourire'),
+      3: localization.translate('photoArcadeSup'),
+      4: '',
+      5: localization.translate('photoArcadeInf'),
+      6: localization.translate('photoOcclusionDroite'),
+      7: localization.translate('photoOcclusionFront'),
+      8: localization.translate('photoOcclusionGauche'),
+    };
+
+    final patientProvider = Provider.of<PatientProvider>(context);
+    final authProvider = Provider.of<AuthProvider>(context);
+    
+    final patient = patientProvider.getPatientById(widget.patientId);
+    doctorId = authProvider.userId ?? '';
+
+    if (patient == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Erreur')),
+        body: const Center(child: Text('Patient non trouvé')),
+      );
+    }
+
+    final patientName = capitalize(patient.lastName);
+    final patientSurname = capitalize(patient.firstName);
+    final patientGender = patient.genre ?? '';
+    
+    var activeCase = patient.activeCase;
+    if (activeCase != null) {
+      activeCaseId = activeCase.id;
+    }
+
+    var createdAt = patient.createdAt;
+    String formattedDate = DateFormat('d MMMM yyyy').format(createdAt);
+
+    String genderImage = patientGender == 'Female' ? '' : '_male';
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.white,
-        title: FutureBuilder<DocumentSnapshot>(
-          future: _patientData,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Text('Chargement...');
-            }
-            if (snapshot.hasError) {
-              return const Text('Erreur');
-            }
-            return Text(
-              '$patientName $patientSurname',
-              style: const TextStyle(
-                color: Color(0xFF2969AC),
-                fontWeight: FontWeight.bold,
-              ),
-            );
-          },
+        title: Text(
+          '$patientName $patientSurname',
+          style: const TextStyle(
+            color: Color(0xFF2969AC),
+            fontWeight: FontWeight.bold,
+          ),
         ),
         centerTitle: true,
         leading: IconButton(
@@ -109,153 +104,140 @@ class _ImageButtonsPageState extends State<ImageButtonsPage> {
         ),
         elevation: 0,
       ),
-      body: FutureBuilder<DocumentSnapshot>(
-        future: _patientData,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(child: Text('Erreur: ${snapshot.error}'));
-          }
-          if (!snapshot.hasData || !snapshot.data!.exists) {
-            return const Center(child: Text('Pas de données.'));
-          }
-
-          final patientData = snapshot.data!.data() as Map<String, dynamic>;
-
-          // Vérifier si 'createdAt' est un Timestamp ou une chaîne
-          var createdAt = patientData['createdAt'];
-          String formattedDate = '';
-
-          if (createdAt is Timestamp) {
-            DateTime dateTime = createdAt.toDate();
-            formattedDate = DateFormat('d MMMM yyyy').format(dateTime);
-          } else if (createdAt is String) {
-            DateTime dateTime = DateTime.parse(createdAt);
-            formattedDate = DateFormat('d MMMM yyyy').format(dateTime);
-          }
-
-
-          String genderImage = patientGender == 'F'
-              ? ''
-              : '_male';
-
-          return Container(
-            color: Colors.white,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Text(
-                    formattedDate,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
+      body: Container(
+        color: Colors.white,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Text(
+                formattedDate,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
                 ),
-                Expanded(
-                  child: GridView.builder(
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 8.0,
-                      mainAxisSpacing: 8.0,
-                      childAspectRatio: 3 / 4, // Rectangle (plus haut que large)
-                    ),
-                    padding: const EdgeInsets.all(8.0),
-                    itemCount: buttonTexts.length,
-                    itemBuilder: (context, index) {
-                      final imageUrl = patientData['image${index + 1}'] as String?;
-                      final buttonText = buttonTexts[index] ?? 'Image';
+              ),
+            ),
+            Expanded(
+              child: GridView.builder(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 8.0,
+                  mainAxisSpacing: 8.0,
+                  childAspectRatio: 3 / 4,
+                ),
+                padding: const EdgeInsets.all(8.0),
+                itemCount: buttonTexts.length,
+                itemBuilder: (context, index) {
+                  String? imageUrl;
+                  if (activeCase != null) {
+                    var match = activeCase.clinicPhotos.where((p) => p.photoType == index + 1).toList();
+                    if (match.isNotEmpty) {
+                      imageUrl = match.last.url;
+                      if (imageUrl.startsWith('/')) {
+                        final baseUrl = ApiClient.baseUrl.replaceAll('/api', '');
+                        imageUrl = '$baseUrl$imageUrl';
+                      }
+                    }
+                  }
 
-                      return GestureDetector(
-                        onTap: () async {
-                          if (index == 4) return;
+                  final buttonText = buttonTexts[index] ?? 'Image';
 
-                          final newImageUrl = await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => CameraPage(
-                                existingImageUrl: imageUrl,
-                                patientId: widget.patientId,
-                                imageIndex: index + 1,
+                  return GestureDetector(
+                    onTap: () async {
+                      if (index == 4) return;
+
+                      final newImageUrl = await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (context) => CameraPage(
+                              existingImageUrl: imageUrl,
+                              caseId: activeCaseId,
+                              doctorId: doctorId,
+                              imageIndex: index <= 4 ? index + 1 : index,
+                            ),
+                        ),
+                      );
+
+                      if (newImageUrl != null) {
+                        await _updateImage(index, newImageUrl);
+                      }
+                    },
+                    child: Card(
+                      color: Colors.white,
+                      elevation: 8,
+                      shadowColor: Colors.black12,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: Colors.grey[200]!, width: 1),
+                      ),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: imageUrl == null || index == 4
+                                  ? Image.asset(
+                                      (index < 3)
+                                          ? 'assets/images/placeholder${index + 1}$genderImage.png'
+                                          : 'assets/images/placeholder${index + 1}.png',
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      height: double.infinity,
+                                    )
+                                  : Image.network(
+                                      imageUrl,
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      height: double.infinity,
+                                      errorBuilder: (context, error, stackTrace) =>
+                                          const Icon(Icons.error, color: Colors.red),
+                                    ),
+                            ),
+                          ),
+                          if (index != 4)
+                            Positioned(
+                              bottom: 0,
+                              left: 0,
+                              right: 0,
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      AppColors.blueDiamondColor.withOpacity(0.0),
+                                      AppColors.blueDiamondColor.withOpacity(0.85),
+                                    ],
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                  ),
+                                  borderRadius: const BorderRadius.only(
+                                    bottomLeft: Radius.circular(16),
+                                    bottomRight: Radius.circular(16),
+                                  ),
+                                ),
+                                child: Text(
+                                  buttonText,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 11,
+                                    shadows: [Shadow(color: Colors.black45, blurRadius: 4)],
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
                             ),
-                          );
-
-                          if (newImageUrl != null) {
-                            await _updateImage(index, newImageUrl);
-                          }
-                        },
-                        child: Card(
-                          color: Colors.white,
-                          elevation: 4,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Column(
-                            children: [
-                              // Zone d'image qui prend tout l'espace disponible
-                              Expanded(
-                                child: ClipRRect(
-                                  borderRadius: const BorderRadius.only(
-                                    topLeft: Radius.circular(12),
-                                    topRight: Radius.circular(12),
-                                  ),
-                                  child: imageUrl == null
-                                      ? Image.asset(
-                                    (index < 3)
-                                        ? 'assets/images/placeholder${index + 1}$genderImage.png' // Application de la règle genre (male ou female)
-                                        : 'assets/images/placeholder${index + 1}.png', // Pas de genre pour les autres indices
-                                    fit: BoxFit.cover, // L'image couvre tout l'espace
-                                    width: double.infinity, // Prend toute la largeur disponible
-                                    height: double.infinity, // Prend toute la hauteur disponible
-                                  )
-                                      : Image.network(
-                                    imageUrl,
-                                    fit: BoxFit.cover, // L'image couvre tout l'espace
-                                    width: double.infinity,
-                                    height: double.infinity,
-                                    errorBuilder: (context, error, stackTrace) =>
-                                    const Icon(Icons.error, color: Colors.red),
-                                  ),
-                                ),
-                              ),
-                              // Zone de texte en bas
-                              if (index != 4)
-                                Container(
-                                  width: double.infinity, // Prend toute la largeur disponible
-                                  padding: const EdgeInsets.all(8.0),
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFF0070AE),
-                                    borderRadius: BorderRadius.only(
-                                      bottomLeft: Radius.circular(12),
-                                      bottomRight: Radius.circular(12),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    buttonText,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.normal,
-                                      fontSize: 14,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        )
-
-                      );
-                    },
-                  ),
-                ),
-              ],
+                        ],
+                      ),
+                    )
+                  );
+                },
+              ),
             ),
-          );
-        },
+          ],
+        ),
       ),
     );
   }

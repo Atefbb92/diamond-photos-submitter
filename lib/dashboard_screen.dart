@@ -1,9 +1,14 @@
-import 'package:diamond_photos_submitter/main.dart';
-import 'package:diamond_photos_submitter/utils/AppColors.dart';
+import 'package:provider/provider.dart';
 import 'package:flutter/material.dart';
 import 'package:diamond_photos_submitter/user_data_page.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'add_patient.dart'; // Importez le fichier pour le formulaire
+import 'package:diamond_photos_submitter/utils/AppColors.dart';
+import 'package:diamond_photos_submitter/widgets/dashboard_card.dart';
+import 'add_patient.dart'; 
+import 'providers/auth_provider.dart';
+import 'providers/patient_provider.dart';
+import 'providers/language_provider.dart';
+import 'l10n/localization.dart';
+import 'main.dart';
 
 class DashboardScreen extends StatefulWidget {
   @override
@@ -12,19 +17,17 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   int _selectedIndex = 0;
-  final String userId =
-      FirebaseAuth.instance.currentUser?.uid ?? "defaultUserId";
+  final GlobalKey<UserDataPageState> _userDataPageKey = GlobalKey<UserDataPageState>();
 
-  final List<String> _titles = [
-    FirebaseAuth.instance.currentUser?.displayName ?? "Tableau de bord",
-    "Ajouter un Patient",
-    "Patients",
-  ];
+  @override
+  void initState() {
+    super.initState();
+  }
 
-  late final List<Widget> _pages = [
-    DashboardView(),
+  List<Widget> get _pages => [
+    const DashboardView(),
     AddPatient(onSuccess: _onAddPatientSuccess),
-    UserDataPage(userId: userId),
+    const UserDataPage(),
   ];
 
   void _onItemTapped(int index) {
@@ -34,17 +37,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   // Callback function to switch to index 2
-  void _onAddPatientSuccess() {
+  void _onAddPatientSuccess(String patientId) async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    if (authProvider.userId != null) {
+      // Actually fetch the new list from backend so the patient exists
+      await Provider.of<PatientProvider>(context, listen: false).fetchPatients(authProvider.userId!);
+    }
+
     setState(() {
-      _selectedIndex = 2; // Switch to the "Patients" tab
+      _selectedIndex = 2;
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _userDataPageKey.currentState?.loadAndNavigateToPatientDetails(patientId);
     });
   }
 
-  Future<void> _logout() async {
-    await FirebaseAuth.instance.signOut();
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (context) => LoginPage()),
-    );
+  void _logout() {
+    Provider.of<AuthProvider>(context, listen: false).logout();
+    // main.dart will naturally push us out!
   }
 
   void _confirmLogout() {
@@ -52,19 +63,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          title: Text('Déconnexion'),
-          content: Text('Êtes-vous sûr de vouloir vous déconnecter ?'),
+          title: Text(AppLocalizations.of(context).translate('logoutConfirmTitle')),
+          content: Text(AppLocalizations.of(context).translate('logoutConfirmMessage')),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: Text('Annuler'),
+              child: Text(AppLocalizations.of(context).translate('cancelButton')),
             ),
             TextButton(
               onPressed: () {
                 Navigator.of(context).pop();
                 _logout();
               },
-              child: Text('Déconnexion'),
+              child: Text(AppLocalizations.of(context).translate('logoutConfirmTitle')),
             ),
           ],
         );
@@ -74,8 +85,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    print("eeeeee");
-    print(FirebaseAuth.instance.currentUser);
+    final authProvider = Provider.of<AuthProvider>(context);
+    final userId = authProvider.userId;
+    
+    final languageProvider = Provider.of<LanguageProvider>(context);
+    final localization = AppLocalizations.of(context);
+    
+    final _titles = [
+      localization.translate('dashboardTitle'),
+      localization.translate('addPatientTitle'),
+      localization.translate('patientsTitle'),
+    ];
+
+    if (userId == null) {
+      return const Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -90,11 +118,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
         centerTitle: true,
         actions: [
+          DropdownButtonHideUnderline(
+            child: DropdownButton<Locale>(
+              value: languageProvider.locale ?? const Locale('fr'),
+              icon: const Icon(Icons.arrow_drop_down, color: Colors.blue),
+              dropdownColor: Colors.white,
+              onChanged: (Locale? newLocale) {
+                if (newLocale != null) {
+                  languageProvider.changeLanguage(newLocale);
+                }
+              },
+              items: const [
+                DropdownMenuItem(
+                  value: Locale('fr'),
+                  child: Text('🇫🇷 FR', style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold)),
+                ),
+                DropdownMenuItem(
+                  value: Locale('en'),
+                  child: Text('🇬🇧 EN', style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold)),
+                ),
+                DropdownMenuItem(
+                  value: Locale('de'),
+                  child: Text('🇩🇪 DE', style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
           PopupMenuButton<String>(
             icon: Icon(Icons.account_circle, color: Colors.blue),
             itemBuilder: (context) =>
             [
-              PopupMenuItem(value: 'logout', child: Text('Déconnexion')),
+              PopupMenuItem(value: 'logout', child: Text(localization.translate('logoutConfirmTitle'))),
             ],
             onSelected: (value) {
               if (value == 'logout') _confirmLogout();
@@ -105,9 +160,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: _pages[_selectedIndex],
       bottomNavigationBar: BottomNavigationBar(
         items: [
-          _buildBottomNavigationItem(Icons.window, 'Dashboard', 0),
-          _buildBottomNavigationItem(Icons.add, 'Ajouter', 1),
-          _buildBottomNavigationItem(Icons.format_list_bulleted, 'Patients', 2),
+          _buildBottomNavigationItem(Icons.window, localization.translate('dashboardTitle'), 0),
+          _buildBottomNavigationItem(Icons.add, localization.translate('addPatientTitle'), 1),
+          _buildBottomNavigationItem(Icons.format_list_bulleted, localization.translate('patientsTitle'), 2),
         ],
         currentIndex: _selectedIndex,
         selectedItemColor: Colors.blue,
@@ -166,98 +221,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 }
-  class DashboardView extends StatelessWidget {
-  final List<_DashboardItem> _items = [
-    _DashboardItem("0", "Brouillons", Image.asset('assets/images/brouillons.png', height: 50)),
-    _DashboardItem("0", "En planification", Image.asset('assets/images/en_planification.png', height: 50)),
-    _DashboardItem("0", "En attente de validation", Image.asset('assets/images/attente_validation.png', height: 50)),
-    _DashboardItem("0", "En traitement", Image.asset('assets/images/en_traitement.png', height: 50)),
-    _DashboardItem("0", "Complétés", Image.asset('assets/images/complete.png', height: 50)),
-    _DashboardItem("0", "Archivés", Image.asset('assets/images/brouillons.png', height: 50)),
-  ];
+class DashboardView extends StatefulWidget {
+  const DashboardView({Key? key}) : super(key: key);
+
+  @override
+  _DashboardViewState createState() => _DashboardViewState();
+}
+
+class _DashboardViewState extends State<DashboardView> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final auth = Provider.of<AuthProvider>(context, listen: false);
+      if (auth.userId != null) {
+        Provider.of<PatientProvider>(context, listen: false).fetchPatients(auth.userId!);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final patientProvider = Provider.of<PatientProvider>(context);
+    
+    if (patientProvider.isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final statusCounts = patientProvider.statusCounts;
+    
+    final localization = AppLocalizations.of(context);
+    
+    // Using mapping instead of _DashboardItem object
+    final List<Map<String, dynamic>> items = [
+      {"count": "${statusCounts[0]}", "label": localization.translate('brouillons'), "icon": Image.asset('assets/images/brouillons.png', height: 50)},
+      {"count": "${statusCounts[1]}", "label": localization.translate('enPlanification'), "icon": Image.asset('assets/images/en_planification.png', height: 50)},
+      {"count": "${statusCounts[2]}", "label": localization.translate('attenteValidation'), "icon": Image.asset('assets/images/attente_validation.png', height: 50)},
+      {"count": "${statusCounts[3]}", "label": localization.translate('enProduction'), "icon": Image.asset('assets/images/en_production.png', height: 50)},
+      {"count": "${statusCounts[4]}", "label": localization.translate('enTraitement'), "icon": Image.asset('assets/images/en_traitement.png', height: 50)},
+      {"count": "${statusCounts[5]}", "label": localization.translate('termine'), "icon": Image.asset('assets/images/complete.png', height: 50)},
+    ];
+
     return Container(
-      color: Color(0xFFF5F7F9),
+      color: const Color(0xFFF5F7F9),
       child: Padding(
         padding: const EdgeInsets.all(8.0),
-        child: GridView.builder(
-          itemCount: _items.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-          ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            int crossAxisCount;
+            double aspectRatio;
 
-          itemBuilder: (context, index) {
-            final item = _items[index];
-            return _buildDashboardCard(item);
+            if (constraints.maxWidth >= 1200) {
+              crossAxisCount = 6;
+              aspectRatio = 1.0;
+            } else if (constraints.maxWidth >= 800) {
+              crossAxisCount = 3;
+              aspectRatio = 1.2;
+            } else if (constraints.maxWidth >= 600) {
+              crossAxisCount = 3;
+              aspectRatio = 1.0;
+            } else {
+              crossAxisCount = 2;
+              aspectRatio = 1.0;
+            }
+
+            return GridView.builder(
+              itemCount: items.length,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                childAspectRatio: aspectRatio,
+              ),
+              itemBuilder: (context, index) {
+                final item = items[index];
+                return DashboardCard(
+                  count: item["count"],
+                  label: item["label"],
+                  icon: item["icon"],
+                );
+              },
+            );
           },
         ),
       ),
     );
   }
-
-  Widget _buildDashboardCard(_DashboardItem item) {
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        gradient: const LinearGradient(
-          colors: [AppColors.mintDiamond, AppColors.darkBlueDiamond],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  shape: BoxShape.circle,
-                ),
-                child: item.icon,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 0.0),
-            child: Text(
-              item.count,
-              style: const TextStyle(
-                fontSize: 24,
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-              textAlign: TextAlign.left,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 16.0),
-            child: Text(
-              item.label,
-              style: const TextStyle(
-                fontSize: 16,
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-              textAlign: TextAlign.left,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DashboardItem {
-  final String count;
-  final String label;
-  final Image icon;
-
-  const _DashboardItem(this.count, this.label, this.icon);
 }

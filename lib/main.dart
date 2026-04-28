@@ -1,16 +1,36 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'services/auth_service.dart';
 import 'dashboard_screen.dart';
 import 'l10n/localization.dart';
 import 'utils/AppColors.dart';
 import 'utils/AppFontSizes.dart';
+import 'utils/AppTheme.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:provider/provider.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'providers/auth_provider.dart';
+import 'providers/patient_provider.dart';
+import 'providers/language_provider.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
-  runApp(const MyApp());
+  await dotenv.load(fileName: ".env");
+  // Fetch language synchronously
+  final prefs = await SharedPreferences.getInstance();
+  final initialLang = prefs.getString('language_code') ?? 'fr';
+
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) => PatientProvider()),
+        ChangeNotifierProvider(create: (_) => LanguageProvider(initialLang)),
+      ],
+      child: const MyApp(),
+    ),
+  );
 }
 
 class MyApp extends StatelessWidget {
@@ -18,22 +38,26 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Login Page',
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-      ),
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        AppLocalizations.delegate, // Ajoutez ceci
-      ],
-      supportedLocales: const [
-        Locale('en', ''), // Anglais
-        Locale('fr', ''), // Français
-      ],
-      home: const AuthCheck(),
+    return Consumer<LanguageProvider>(
+      builder: (context, languageProvider, child) {
+        return MaterialApp(
+          title: 'Diamond Clinic',
+          theme: AppTheme.lightTheme,
+          locale: languageProvider.locale ?? const Locale('fr'),
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+            AppLocalizations.delegate,
+          ],
+          supportedLocales: const [
+            Locale('en', ''), // Anglais
+            Locale('fr', ''), // Français
+            Locale('de', ''), // Allemand
+          ],
+          home: const AuthCheck(),
+        );
+      },
     );
   }
 }
@@ -43,20 +67,17 @@ class AuthCheck extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<User?>(
-      stream: FirebaseAuth.instance.authStateChanges(), // Écoute les changements de l'état de l'utilisateur
-      builder: (context, snapshot) {
-        // Si l'utilisateur est connecté, afficher le Dashboard
-        if (snapshot.connectionState == ConnectionState.active) {
-          if (snapshot.hasData) {
-            return DashboardScreen(); // Redirige vers Dashboard si connecté
-          } else {
-            return const LoginPage(); // Sinon, affiche la page de connexion
-          }
+    return Consumer<AuthProvider>(
+      builder: (context, authProvider, child) {
+        if (authProvider.isLoading) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-
-        // Si l'état est en cours de chargement, afficher un indicateur de progression
-        return const Center(child: CircularProgressIndicator());
+        
+        if (authProvider.isAuthenticated) {
+          return DashboardScreen();
+        } else {
+          return const LoginPage();
+        }
       },
     );
   }
@@ -72,8 +93,46 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
+  final _secureStorage = const FlutterSecureStorage();
   bool _isLoading = false;
+  bool _obscurePassword = true;
+  bool _rememberMe = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _loadPreferences();
+  }
+
+  Future<void> _loadPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rememberMe = prefs.getBool('remember_me') ?? false;
+    if (rememberMe) {
+      final email = prefs.getString('remembered_email') ?? '';
+      final password = await _secureStorage.read(key: 'remembered_password') ?? '';
+      if (mounted) {
+        setState(() {
+          _rememberMe = true;
+          _emailController.text = email;
+          _passwordController.text = password;
+        });
+      }
+    }
+  }
+
+  Future<void> _savePreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (_rememberMe) {
+      await prefs.setBool('remember_me', true);
+      await prefs.setString('remembered_email', _emailController.text.trim());
+      await _secureStorage.write(key: 'remembered_password', value: _passwordController.text.trim());
+    } else {
+      await prefs.setBool('remember_me', false);
+      await prefs.remove('remembered_email');
+      await _secureStorage.delete(key: 'remembered_password');
+    }
+  }
+/*
   void _login() async {
     setState(() {
       _isLoading = true;
@@ -114,12 +173,55 @@ class _LoginPageState extends State<LoginPage> {
       });
     }
   }
+  */
+
+  void _login() async {
+    final localization = AppLocalizations.of(context);
+    if (!mounted) return;
+    setState(() {
+      _isLoading = true;
+    });
+
+    final email = _emailController.text.trim();
+    final password = _passwordController.text.trim();
+
+    if (email.isEmpty || password.isEmpty) {
+      if (!mounted) return;
+      _showErrorDialog(localization.translate('emptyCredentialsMessage'));
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+      return;
+    }
+
+    try {
+      final success = await Provider.of<AuthProvider>(context, listen: false).login(email, password);
+
+      if (!mounted) return;
+
+      if (success) {
+        await _savePreferences();
+        Navigator.popUntil(context, (route) => route.isFirst);
+      } else {
+        _showErrorDialog(localization.translate('errorDialogMessage'));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      _showErrorDialog(localization.translate('errorDialogMessage'));
+    } finally {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
 
   void _showErrorDialog(String message) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Error'),
+        title: Text(AppLocalizations.of(context).translate('errorDialogTitle')),
         content: Text(message),
         actions: <Widget>[
           TextButton(
@@ -193,7 +295,7 @@ class _LoginPageState extends State<LoginPage> {
               Align(
                 alignment: Alignment.bottomCenter,
                 child: Padding(
-                  padding: const EdgeInsets.all(16.0),
+                  padding: const EdgeInsets.only(left: 16.0, right: 16.0, bottom: 120.0),
                   child: Container(
                     width: formWidth,
                     padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
@@ -252,8 +354,35 @@ class _LoginPageState extends State<LoginPage> {
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscurePassword ? Icons.visibility_off : Icons.visibility),
+                              onPressed: () {
+                                setState(() {
+                                  _obscurePassword = !_obscurePassword;
+                                });
+                              },
+                            ),
                           ),
-                          obscureText: true,
+                          obscureText: _obscurePassword,
+                        ),
+                        const SizedBox(height: 8),
+
+                        Row(
+                          children: [
+                            Checkbox(
+                              value: _rememberMe,
+                              onChanged: (value) {
+                                setState(() {
+                                  _rememberMe = value ?? false;
+                                });
+                              },
+                              activeColor: AppColors.blueDiamondColor,
+                            ),
+                            Text(
+                              'Se souvenir de moi',
+                              style: TextStyle(color: AppColors.blueDiamondColor, fontWeight: FontWeight.bold),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 16),
 

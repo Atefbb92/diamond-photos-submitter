@@ -1,6 +1,11 @@
+import 'package:provider/provider.dart';
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'providers/patient_provider.dart';
+import 'models/patient.dart';
+import 'services/api_client.dart';
 import 'image_buttons_page.dart';
+import 'l10n/localization.dart';
+import 'widgets/status_progress_bar.dart';
 
 class PatientDetailsPage extends StatefulWidget {
   final String patientId;
@@ -12,63 +17,26 @@ class PatientDetailsPage extends StatefulWidget {
 }
 
 class _PatientDetailsPageState extends State<PatientDetailsPage> {
-  late Future<Map<String, dynamic>?> _patientDetails;
-
-  @override
-  void initState() {
-    super.initState();
-    _patientDetails = _fetchPatientDetails();
-  }
-
-  Future<Map<String, dynamic>?> _fetchPatientDetails() async {
-    try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('patients')
-          .doc(widget.patientId)
-          .get();
-
-      return snapshot.data();
-    } catch (e) {
-      print("Erreur de récupération des données: $e");
-      return null;
-    }
-  }
-
-  String capitalize(String text) =>
-      text.isEmpty ? '' : text[0].toUpperCase() + text.substring(1).toLowerCase();
-
   @override
   Widget build(BuildContext context) {
+    final patientProvider = Provider.of<PatientProvider>(context);
+    final patient = patientProvider.getPatientById(widget.patientId);
+
     return Scaffold(
       appBar: _buildAppBar(),
       backgroundColor: Colors.white,
-      body: FutureBuilder<Map<String, dynamic>?>(
-        future: _patientDetails,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          if (snapshot.hasError) {
-            return Center(child: Text('Erreur: ${snapshot.error}'));
-          }
-
-          if (!snapshot.hasData || snapshot.data == null) {
-            return const Center(child: Text('Patient introuvable.'));
-          }
-
-          return _buildPatientDetails(snapshot.data!);
-        },
-      ),
+      body: patient == null
+          ? const Center(child: Text('Patient introuvable.'))
+          : _buildPatientDetails(patient),
     );
   }
 
   AppBar _buildAppBar() {
     return AppBar(
       backgroundColor: Colors.white,
-      title: const Text(
-        'Détails du patient',
-        style: TextStyle(
+      title: Text(
+        AppLocalizations.of(context).translate('patientDetailsTitle'),
+        style: const TextStyle(
             color: Color(0xFF2969AC),
             fontWeight: FontWeight.bold
         ),
@@ -84,11 +52,38 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     );
   }
 
-  Widget _buildPatientDetails(Map<String, dynamic> patient) {
-    final profileImageUrl = patient['image2']; // Image par défaut
-    final name = capitalize(patient['name'] ?? '');
-    final surname = capitalize(patient['surname'] ?? '');
-    final gender = patient['gender']  ?? '';
+  String capitalize(String text) =>
+      text.isEmpty ? '' : text[0].toUpperCase() + text.substring(1).toLowerCase();
+
+  Widget _buildPatientDetails(Patient patient) {
+    var activeCase = patient.activeCase;
+    
+    String profileImageUrl = '';
+    int status = 0;
+
+    if (activeCase != null) {
+      var facePhoto = activeCase.clinicPhotos.where((p) => p.photoType == 2).toList();
+      if (facePhoto.isNotEmpty) {
+        profileImageUrl = facePhoto.last.url;
+        if (profileImageUrl.startsWith('/')) {
+          final baseUrl = ApiClient.baseUrl.replaceAll('/api', '');
+          profileImageUrl = '$baseUrl$profileImageUrl';
+        }
+      }
+      
+      String globalStat = activeCase.globalStatus.toUpperCase();
+      String basicStat = activeCase.status.toUpperCase();
+
+      if (globalStat == 'EN_PLANIFICATION') status = 1;
+      else if (globalStat == 'EN_ATTENTE_DE_VALIDATION') status = 2;
+      else if (globalStat == 'EN_PRODUCTION' || globalStat == 'EN_LIVRAISON') status = 3;
+      else if (globalStat == 'EN_TRAITEMENT') status = 4;
+      else if (globalStat == 'TRAITEMENT_TERMINE') status = 5;
+    }
+
+    final name = capitalize(patient.lastName);
+    final surname = capitalize(patient.firstName);
+    final gender = patient.genre ?? '';
 
     return Padding(
       padding: const EdgeInsets.all(32.0),
@@ -99,9 +94,36 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
         children: [
           _buildProfileImage(profileImageUrl, gender),
           const SizedBox(height: 64),
-          _buildNameText(name, surname),
+          (name.isEmpty && surname.isEmpty)
+
+            ? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  color: Colors.orange,
+                  size: 40,
+                ),
+                SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                  child: Text(
+                    AppLocalizations.of(context).translate('missingPatientNameWarning'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.black87,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+          : _buildNameText(name, surname),
           const SizedBox(height: 64),
-          _buildStatusImage(),
+          _buildStatusImage(status),
           const Spacer(),
           _buildActionButton(),
         ],
@@ -120,7 +142,7 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
           children: [
             // Placeholder par défaut
             Image.asset(
-              gender == 'F'
+              gender == 'Female'
                   ? 'assets/images/placeholder2.png'
                   : 'assets/images/placeholder2_male.png', // Remplacez par votre image de placeholder
               fit: BoxFit.cover,
@@ -169,9 +191,10 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
     );
   }
 
-  Widget _buildStatusImage() {
-    return Center(
-      child: Image.asset('assets/images/status1.png', height: 50),
+  Widget _buildStatusImage(int status) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0),
+      child: StatusProgressBar(status: status),
     );
   }
 
@@ -189,9 +212,9 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
               borderRadius: BorderRadius.circular(12),
             ),
           ),
-          child: const Text(
-            'Add Records',
-            style: TextStyle(color: Colors.white, fontSize: 16),
+          child: Text(
+            AppLocalizations.of(context).translate('addPhotosButton'),
+            style: const TextStyle(color: Colors.white, fontSize: 16),
           ),
         ),
       ),
@@ -204,8 +227,6 @@ class _PatientDetailsPageState extends State<PatientDetailsPage> {
       MaterialPageRoute(
         builder: (context) => ImageButtonsPage(patientId: widget.patientId),
       ),
-    ).then((_) => setState(() {
-      _patientDetails = _fetchPatientDetails();
-    }));
+    );
   }
 }
