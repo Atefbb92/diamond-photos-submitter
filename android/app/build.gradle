@@ -15,8 +15,8 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.diamond.upload.photos.diamond_photos_submitter"
-    compileSdk = 35 // ✅ compileSdk explicitement mis à 35
-    ndkVersion = "25.2.9519653" // ou laisse-le dynamique si Flutter gère
+    compileSdk = 36 // ✅ compileSdk mis à 36
+    ndkVersion = "28.2.13676358" // ou laisse-le dynamique si Flutter gère
 
     defaultConfig {
         applicationId = "com.diamond.upload.photos.diamond_photos_submitter"

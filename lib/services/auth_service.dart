@@ -82,4 +82,25 @@ class AuthService {
     } catch (_) {}
     return null;
   }
+
+  Future<bool> deleteAccount(String userId) async {
+    try {
+      final response = await ApiClient().dio.post(
+        '/trpc/users.deleteAccount',
+        queryParameters: {'batch': 1},
+        data: {
+          '0': {'json': {'userId': userId}}
+        },
+      );
+      
+      if (response.statusCode == 200) {
+        await logout(); // Déconnexion locale après suppression
+        return true;
+      }
+      return false;
+    } catch (e) {
+      print('Erreur lors de la suppression du compte: $e');
+      return false;
+    }
+  }
 }

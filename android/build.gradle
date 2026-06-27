@@ -1,5 +1,5 @@
 buildscript {
-    ext.kotlin_version = '1.9.22' // ✅ Kotlin recommandé pour AGP 8.1+
+    ext.kotlin_version = '2.1.0' // ✅ Kotlin recommandé pour AGP 8.1+
 
     repositories {
         google()
@@ -7,7 +7,7 @@ buildscript {
     }
 
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.1.1' // ✅ AGP 8.1+
+        classpath 'com.android.tools.build:gradle:8.7.2' // ✅ AGP 8.1+
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
         classpath 'com.google.gms:google-services:4.3.15' // Si tu utilises Firebase
     }
@@ -26,6 +26,22 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    project.configurations.all {
+        resolutionStrategy.eachDependency { details ->
+            if (details.requested.group == 'androidx.core' && (details.requested.name == 'core' || details.requested.name == 'core-ktx')) {
+                details.useVersion "1.13.1"
+            }
+            if (details.requested.group == 'androidx.window' && (details.requested.name == 'window' || details.requested.name == 'window-java')) {
+                details.useVersion "1.3.0"
+            }
+            if (details.requested.group == 'androidx.activity' && (details.requested.name == 'activity' || details.requested.name == 'activity-ktx')) {
+                details.useVersion "1.9.3"
+            }
+            if (details.requested.group == 'androidx.navigationevent' && (details.requested.name == 'navigationevent' || details.requested.name == 'navigationevent-android')) {
+                details.useVersion "1.0.0-alpha03"
+            }
+        }
+    }
 }
 
 tasks.register("clean", Delete) {

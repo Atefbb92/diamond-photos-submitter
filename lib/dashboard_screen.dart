@@ -83,6 +83,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  void _deleteAccount() async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    if (authProvider.userId != null) {
+      bool success = await authProvider.deleteAccount(authProvider.userId!);
+      if (success) {
+        // La méthode logout de AuthService est déjà appelée en cas de succès
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Erreur lors de la suppression du compte.")),
+        );
+      }
+    }
+  }
+
+  void _confirmDeleteAccount() {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: const Text("Supprimer le compte", style: TextStyle(color: Colors.red)),
+          content: const Text("Êtes-vous sûr de vouloir supprimer définitivement votre compte ? Cette action est irréversible et supprimera vos accès."),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(AppLocalizations.of(context).translate('cancelButton')),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                _deleteAccount();
+              },
+              child: const Text("Supprimer", style: TextStyle(color: Colors.red)),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
@@ -150,9 +189,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             itemBuilder: (context) =>
             [
               PopupMenuItem(value: 'logout', child: Text(localization.translate('logoutConfirmTitle'))),
+              const PopupMenuItem(value: 'delete_account', child: Text("Supprimer mon compte", style: TextStyle(color: Colors.red))),
             ],
             onSelected: (value) {
               if (value == 'logout') _confirmLogout();
+              if (value == 'delete_account') _confirmDeleteAccount();
             },
           ),
         ],

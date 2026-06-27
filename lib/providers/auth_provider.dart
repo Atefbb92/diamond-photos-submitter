@@ -48,4 +48,18 @@ class AuthProvider extends ChangeNotifier {
     _userId = null;
     notifyListeners();
   }
+
+  Future<bool> deleteAccount(String userId) async {
+    _isLoading = true;
+    notifyListeners();
+    
+    bool success = await _authService.deleteAccount(userId);
+    if (success) {
+      _userId = null;
+    }
+    
+    _isLoading = false;
+    notifyListeners();
+    return success;
+  }
 }
