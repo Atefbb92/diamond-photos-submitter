@@ -1,5 +1,6 @@
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
@@ -113,9 +114,12 @@ class CameraPage extends StatefulWidget {
 }
 
 class _CameraPageState extends State<CameraPage> {
-  late CameraController controller;
+  CameraController? _controller;
+  CameraController get controller => _controller!;
   bool isPermissionGranted = false;
   bool isCameraInitialized = false;
+  bool _isInitializingCamera = false;
+  bool _isCapturing = false;
   bool isImageCaptured = false;
   XFile? capturedImage;
   Uint8List? croppedBytes;
@@ -137,6 +141,7 @@ class _CameraPageState extends State<CameraPage> {
         setState(() => isPermissionGranted = true);
         _initializeCamera();
       } else {
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text("Camera permission denied. Please enable it in settings.")),
         );
@@ -145,25 +150,67 @@ class _CameraPageState extends State<CameraPage> {
     }
   }
 
+  Future<void> _applyCenterAutoFocus() async {
+    final cam = _controller;
+    if (cam == null || !cam.value.isInitialized) return;
+    try {
+      await cam.setFocusMode(FocusMode.auto);
+      if (cam.value.focusPointSupported) {
+        await cam.setFocusPoint(const Offset(0.5, 0.5));
+      }
+    } catch (e) {
+      debugPrint("Autofocus center warning: $e");
+    }
+    try {
+      await cam.setExposureMode(ExposureMode.auto);
+      if (cam.value.exposurePointSupported) {
+        await cam.setExposurePoint(const Offset(0.5, 0.5));
+      }
+    } catch (e) {
+      debugPrint("Auto-exposure center warning: $e");
+    }
+  }
 
   Future<void> _initializeCamera() async {
-    if (isCameraInitialized) return;
+    if (isCameraInitialized || _isInitializingCamera) return;
+    _isInitializingCamera = true;
     try {
       final cameras = await availableCameras();
       if (cameras.isEmpty) throw Exception("Aucune caméra trouvée.");
 
-      controller = CameraController(cameras[0], ResolutionPreset.veryHigh, enableAudio: false);
-      await controller.initialize();
+      final newController = CameraController(
+        cameras[0],
+        ResolutionPreset.veryHigh,
+        enableAudio: false,
+      );
+      _controller = newController;
+      await newController.initialize();
+      try {
+        await newController.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      } catch (e) {
+        debugPrint("Lock orientation warning: $e");
+      }
+      await _applyCenterAutoFocus();
+
+      if (!mounted) return;
       setState(() {
         isCameraInitialized = true;
       });
     } catch (e) {
       debugPrint("Erreur d'initialisation de la caméra : $e");
+    } finally {
+      _isInitializingCamera = false;
     }
   }
 
   Future<void> _captureImage() async {
+    if (_isCapturing || !isCameraInitialized || _controller == null) return;
+    setState(() => _isCapturing = true);
     try {
+      // Appliquer l'autofocus au centre (0.5, 0.5) avant la prise de la photo
+      await _applyCenterAutoFocus();
+      await Future.delayed(const Duration(milliseconds: 300));
+
       final XFile image = await controller.takePicture();
       final bytes = await image.readAsBytes();
       
@@ -172,6 +219,7 @@ class _CameraPageState extends State<CameraPage> {
       try {
         imgLib.Image? decodedImage = imgLib.decodeImage(bytes);
         if (decodedImage != null) {
+          decodedImage = imgLib.bakeOrientation(decodedImage);
           double targetAspect = 3 / 4; 
           
           int cropHeight = decodedImage.height;
@@ -200,6 +248,7 @@ class _CameraPageState extends State<CameraPage> {
         debugPrint("Image crop error: $e");
       }
 
+      if (!mounted) return;
       setState(() {
         capturedImage = image;
         croppedBytes = finalBytes ?? bytes;
@@ -208,6 +257,10 @@ class _CameraPageState extends State<CameraPage> {
       _showPreviewDialog();
     } catch (e) {
       debugPrint("Capture error: $e");
+    } finally {
+      if (mounted) {
+        setState(() => _isCapturing = false);
+      }
     }
   }
 
@@ -258,7 +311,7 @@ class _CameraPageState extends State<CameraPage> {
 
   @override
   void dispose() {
-    controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -303,45 +356,44 @@ class _CameraPageState extends State<CameraPage> {
           ),
 
           // Vérification des permissions et chargement de la caméra
-          isPermissionGranted
-              ? FutureBuilder<void>(
-            future: _initializeCamera(),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.done &&
-                  isCameraInitialized) {
-                return Column(
+          (isPermissionGranted && isCameraInitialized && _controller != null)
+              ? Column(
                   children: [
-                    // Zone de caméra (80% de l'écran)
+                    // Zone de caméra alignée en 3:4 (80% de l'écran)
                     Expanded(
                       flex: 8,
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: FittedBox(
-                              fit: BoxFit.cover,
-                              child: SizedBox(
-                                width: controller.value.previewSize?.width ?? 640,
-                                height: controller.value.previewSize?.height ?? 480,
-                                child: CameraPreview(controller),
-                              ),
-                            ),
-                          ),
-                          // Superposition de l'image de calque (overlay)
-                          Positioned.fill(
-                            child: Align(
-                              alignment: Alignment.center,
-                              child: Opacity(
-                                opacity: 0.5,
-                                child: Image.asset(
-                                  (widget.imageIndex != null && widget.imageIndex! <= 4)
-                                      ? 'assets/images/layer${widget.imageIndex}.png'
-                                      : 'assets/images/layer${(widget.imageIndex ?? 0) + 1}.png',
+                      child: Center(
+                        child: AspectRatio(
+                          aspectRatio: 3 / 4,
+                          child: ClipRect(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                FittedBox(
                                   fit: BoxFit.cover,
+                                  child: SizedBox(
+                                    width: controller.value.previewSize?.height ?? 480,
+                                    height: controller.value.previewSize?.width ?? 640,
+                                    child: CameraPreview(controller),
+                                  ),
                                 ),
-                              ),
+                                // Superposition de l'image de calque (overlay)
+                                Align(
+                                  alignment: Alignment.center,
+                                  child: Opacity(
+                                    opacity: 0.5,
+                                    child: Image.asset(
+                                      (widget.imageIndex != null && widget.imageIndex! <= 4)
+                                          ? 'assets/images/layer${widget.imageIndex}.png'
+                                          : 'assets/images/layer${(widget.imageIndex ?? 0) + 1}.png',
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
 
@@ -352,18 +404,22 @@ class _CameraPageState extends State<CameraPage> {
                         alignment: Alignment.center,
                         child: FloatingActionButton(
                           backgroundColor: Colors.white,
-                          onPressed: _captureImage,
-                          child: const Icon(Icons.camera_alt, color: Colors.black),
+                          onPressed: _isCapturing ? null : _captureImage,
+                          child: _isCapturing
+                              ? const SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.black,
+                                  ),
+                                )
+                              : const Icon(Icons.camera_alt, color: Colors.black),
                         ),
                       ),
                     ),
                   ],
-                );
-              } else {
-                return const Center(child: CircularProgressIndicator());
-              }
-            },
-          )
+                )
               : const Center(child: CircularProgressIndicator()),
         ],
       ),
@@ -403,15 +459,17 @@ class _CameraPageState extends State<CameraPage> {
             TextButton(
               onPressed: () async {
                 Navigator.pop(context);
+                final oldController = _controller;
                 setState(() {
                   isCameraInitialized = false;
+                  _controller = null;
                   capturedImage = null;
                   croppedBytes = null;
                   isImageCaptured = false;
                 });
                 
                 try {
-                  await controller.dispose();
+                  await oldController?.dispose();
                 } catch(e) {}
                 
                 await _initializeCamera();
